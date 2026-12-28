@@ -21,8 +21,8 @@ import {VRButton} from 'three/addons/webxr/VRButton.js';
 
 const V = () => new THREE.Vector3();
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1420);
-scene.fog = new THREE.Fog(0x0d1420, 8, 40);
+scene.background = new THREE.Color(0x34507a);
+scene.fog = new THREE.Fog(0x34507a, 14, 55);
 const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .05, 100);
 camera.position.set(0, 1.5, 0);
 const rig = new THREE.Group();
@@ -31,8 +31,8 @@ const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 document.body.append(renderer.domElement, VRButton.createButton(renderer));
-scene.add(new THREE.HemisphereLight(0x8fb4ff, 0x233018, 1.4));
-const moon = new THREE.DirectionalLight(0xcfe0ff, 2);
+scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x5a6a40, 2.4));
+const moon = new THREE.DirectionalLight(0xfff0d0, 2.6);
 moon.position.set(5, 12, 3); scene.add(moon);
 
 const mat = (c, extra={}) => new THREE.MeshStandardMaterial({color:c, flatShading:true, roughness:.9, ...extra});
@@ -42,17 +42,51 @@ const mesh = (g, m, parent=scene, x=0, y=0, z=0) => {
 
 // ---- world: every solid is a box you can grab ----
 const solids = [];
-function block(x,y,z,w,h,d,color){
-  mesh(new THREE.BoxGeometry(w,h,d), mat(color), scene, x,y,z);
+function block(x,y,z,w,h,d,color,visible=true){
+  if (visible) mesh(new THREE.BoxGeometry(w,h,d), mat(color), scene, x,y,z);
   solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x,y,z), new THREE.Vector3(w,h,d)));
 }
-block(0,-.5,0, 60,1,60, 0x26351f);
-for (let i=0;i<18;i++){
-  const a=i*2.4, r=4+i*.8, x=Math.cos(a)*r, z=Math.sin(a)*r, h=4+(i%3);
-  block(x,h/2,z, .8,h,.8, 0x4a3426);
-  block(x,h+.3,z, 2.6,.6,2.6, 0x1f4a32);
+// speckled texture for ground, bark and stone
+function speckle(base, repeat){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const g=c.getContext('2d'); g.fillStyle=base; g.fillRect(0,0,256,256);
+  for (let i=0;i<3500;i++){
+    g.fillStyle=Math.random()<.5?'rgba(0,0,0,.22)':'rgba(255,255,220,.14)';
+    g.fillRect(Math.random()*256, Math.random()*256, 2+Math.random()*4, 2+Math.random()*9);
+  }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  t.repeat.set(repeat,repeat); t.colorSpace=THREE.SRGBColorSpace; return t;
 }
-[[2,-3,1],[-3,-2,1.6],[4,3,2.2],[-4,4,3]].forEach(([x,z,h])=>block(x,h/2,z,1.8,h,1.8,0x55606e));
+const textured=(base,n)=>new THREE.MeshStandardMaterial({map:speckle(base,n), roughness:.95});
+block(0,-.5,0, 60,1,60, 0, false);
+mesh(new THREE.PlaneGeometry(60,60), textured('#4f7a3a',16)).rotation.x=-Math.PI/2;
+const bark=textured('#7a5236',2), stone=textured('#8b929c',1);
+const leaves=[mat(0x3f8a4c), mat(0x2f7446)];
+for (let i=0;i<18;i++){
+  const a=i*2.4, q=4+i*.8, x=Math.cos(a)*q, z=Math.sin(a)*q, h=4+(i%3);
+  block(x,h/2,z, .8,h,.8, 0, false);
+  mesh(new THREE.CylinderGeometry(.42,.56,h,10), bark, scene, x,h/2,z);
+  block(x,h+.3,z, 2.6,.6,2.6, 0, false);
+  [[0,.5,0],[.8,.2,.5],[-.8,.2,.4],[.4,.2,-.8],[-.6,.3,-.6]].forEach(([dx,dy,dz],k)=>
+    mesh(lumpy(.85,2,.3), leaves[k%2], scene, x+dx,h+dy,z+dz).scale.y=.6);
+}
+[[2,-3,1],[-3,-2,1.6],[4,3,2.2],[-4,4,3]].forEach(([x,z,h])=>{
+  block(x,h/2,z,1.8,h,1.8, 0, false);
+  const g=new THREE.BoxGeometry(1.8,h,1.8,4,4,4), p=g.attributes.position;
+  for (let i=0;i<p.count;i++){
+    const X=p.getX(i), Y=p.getY(i), Z=p.getZ(i), k=1+.07*Math.sin(X*7+Y*5+Z*9);
+    p.setXYZ(i,X*k,Y,Z*k);
+  }
+  g.computeVertexNormals(); mesh(g, stone, scene, x,h/2,z);
+});
+mesh(new THREE.SphereGeometry(2,24,16), new THREE.MeshBasicMaterial({color:0xf4f1dc, fog:false}), scene, 20,32,-45);
+const stars=[];
+for (let i=0;i<400;i++){
+  const v=new THREE.Vector3(Math.random()-.5, Math.random()*.5+.05, Math.random()-.5).setLength(70);
+  stars.push(v.x,v.y,v.z);
+}
+scene.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(stars,3)),
+  new THREE.PointsMaterial({color:0xffffff, size:.3, fog:false})));
 
 // pushes point p out of solids; returns true if it was touching
 function collide(p, r){
@@ -69,15 +103,65 @@ function collide(p, r){
   return hit;
 }
 
-// ---- gorilla hands ----
-const fur = mat(0x3b3f4a), skin = mat(0x8a6a5a);
+// ---- body and jointed hands ----
+const fur = mat(0x454b5a, {flatShading:false}), skin = mat(0xb58670, {flatShading:false});
+const ball=(r,m,parent,x=0,y=0,z=0)=>mesh(new THREE.SphereGeometry(r,16,12), m, parent,x,y,z);
+const capsule=(r,l,m,parent,x,y,z)=>{ const o=mesh(new THREE.CapsuleGeometry(r,l,4,10), m, parent,x,y,z); o.rotation.x=Math.PI/2; return o; };
+function finger(parent,x,z,r){
+  const base=new THREE.Group(); base.position.set(x,0,z); parent.add(base);
+  capsule(r,.035,skin,base,0,0,-.028);
+  const tip=new THREE.Group(); tip.position.z=-.056; base.add(tip);
+  capsule(r*.9,.028,skin,tip,0,0,-.022);
+  return [base,tip];
+}
+function buildHand(h,s){ // s: 1 right, -1 left
+  h.model.clear();
+  const inner=new THREE.Group(); inner.rotation.z=-s*Math.PI/2; h.model.add(inner);
+  ball(.06,fur,inner,0,.008,.015).scale.set(1,.55,1.1);
+  ball(.052,skin,inner,0,-.01,.01).scale.set(.95,.45,1.05);
+  h.fingers=[-1.5,-.5,.5,1.5].map(k=>finger(inner, s*k*.03, -.045, .015));
+  h.thumb=finger(inner, -s*.055, .01, .018); h.thumb[0].rotation.y=s*.7;
+}
 const hands = [0,1].map(i=>{
   const ctrl = renderer.xr.getController(i); rig.add(ctrl);
   const model = new THREE.Group(); scene.add(model);
-  mesh(new THREE.IcosahedronGeometry(.09,1), fur, model);
-  for (let f=-1; f<=1; f++) mesh(new THREE.CapsuleGeometry(.022,.07,3,6), skin, model, f*.048,0,-.09).rotation.x=Math.PI/2;
-  return {ctrl, model, anchor:null};
+  const h={ctrl, model, anchor:null, side:i?1:-1, src:null, curl:[0,0,0]};
+  buildHand(h,h.side);
+  ctrl.addEventListener('connected', e=>{ h.src=e.data; h.side=e.data.handedness==='left'?-1:1; buildHand(h,h.side); });
+  return h;
 });
+const body3d=new THREE.Group(); scene.add(body3d); body3d.visible=false;
+ball(.2,fur,body3d,0,-.42,.14).scale.set(1.15,1.2,.8);
+ball(.13,skin,body3d,0,-.4,.02).scale.set(1,1.1,.4);
+ball(.15,fur,body3d,0,-.64,.16);
+const up=new THREE.Vector3(0,1,0);
+const bone3 = r=>mesh(new THREE.CylinderGeometry(r*.8,r,1,10), fur);
+function stretch(o,a,b){
+  const d=b.clone().sub(a), len=d.length();
+  o.position.copy(a).addScaledVector(d,.5); o.scale.y=len||.001;
+  o.quaternion.setFromUnitVectors(up, d.normalize());
+}
+const arms=[0,1].map(()=>({upper:bone3(.065), lower:bone3(.055), elbow:ball(.052,fur,scene)}));
+function animateBody(dt){
+  camera.getWorldPosition(head);
+  const f=camera.getWorldDirection(V()); f.y=0; f.normalize();
+  const right=V().crossVectors(f,up);
+  body3d.visible=true; body3d.position.copy(head); body3d.rotation.y=Math.atan2(-f.x,-f.z);
+  hands.forEach((h,i)=>{
+    const shoulder=head.clone().addScaledVector(right,h.side*.21).addScaledVector(f,-.12); shoulder.y-=.3;
+    const wrist=V().set(0,0,.06).applyQuaternion(h.model.quaternion).add(h.model.position);
+    const elbow=shoulder.clone().lerp(wrist,.5).addScaledVector(right,h.side*.1).addScaledVector(f,-.06); elbow.y-=.07;
+    stretch(arms[i].upper,shoulder,elbow); stretch(arms[i].lower,elbow,wrist); arms[i].elbow.position.copy(elbow);
+    const b=h.src?.gamepad?.buttons||[];
+    const goal=[b[0]?.value||0, b[1]?.value||0, (b[3]?.touched||b[4]?.touched||b[5]?.touched)?1:0];
+    h.curl=h.curl.map((c,k)=>c+(goal[k]-c)*Math.min(1,dt*18));
+    h.fingers.forEach(([base,tip],k)=>{
+      const c=.25+1.1*h.curl[(h.side>0?k===0:k===3)?0:1];
+      base.rotation.x=-c; tip.rotation.x=-c;
+    });
+    h.thumb[0].rotation.x=h.thumb[1].rotation.x=-.15-.6*h.curl[2];
+  });
+}
 
 // ---- monsters ----
 function lumpy(radius, detail, amount){
@@ -89,7 +173,7 @@ function lumpy(radius, detail, amount){
   }
   g.computeVertexNormals(); return g;
 }
-const hide = mat(0x6b4b55), bone = mat(0xd9d0b4, {roughness:.5});
+const hide = mat(0x9a5a68, {emissive:0x22080c}), bone = mat(0xd9d0b4, {roughness:.5});
 const eye = new THREE.MeshBasicMaterial({color:0xff3b1f, fog:false});
 function makeMonster(x,z){
   const m = new THREE.Group(); m.position.set(x,0,z); scene.add(m);
@@ -103,6 +187,8 @@ function makeMonster(x,z){
     mesh(new THREE.CapsuleGeometry(.14,.35,4,8), hide, m, s*.23,.33,0);
   }
   for (let t=0;t<6;t++) mesh(new THREE.ConeGeometry(.022,.1,6), bone, m, -.125+t*.05,1.73,.52).rotation.x=Math.PI;
+  m.scale.setScalar(1.35);
+  mesh(new THREE.CircleGeometry(.6,24), new THREE.MeshBasicMaterial({color:0, transparent:true, opacity:.35}), m, 0,.015,0).rotation.x=-Math.PI/2;
   m.userData.home = m.position.clone();
   return m;
 }
@@ -110,7 +196,7 @@ const monsters = [makeMonster(9,-9), makeMonster(-11,7)];
 
 // ---- blood splash and caught flash ----
 const drops = Array.from({length:60},()=>{
-  const d = mesh(new THREE.TetrahedronGeometry(.035), mat(0x8c0d12));
+  const d = mesh(new THREE.SphereGeometry(.02,8,6), mat(0x8c0d12, {flatShading:false, roughness:.3}));
   d.visible=false; d.userData.v=V(); return d;
 });
 const flash = mesh(new THREE.SphereGeometry(.3,16,8),
@@ -123,11 +209,11 @@ let turned=false;
 function caught(){
   camera.getWorldPosition(head);
   for (const d of drops){
-    d.visible=true;
+    d.visible=true; d.scale.setScalar(1); d.userData.life=2.5;
     d.position.copy(head).add(new THREE.Vector3(0,-.3,0));
     d.userData.v.set(Math.random()-.5, Math.random(), Math.random()-.5).multiplyScalar(4);
   }
-  flash.material.opacity=.8;
+  flash.material.opacity=.55;
   rig.position.set(0,0,0); vel.set(0,0,0); safe=3;
   hands.forEach(h=>h.anchor=null);
   monsters.forEach(m=>m.position.copy(m.userData.home));
@@ -156,15 +242,15 @@ function move(dt){
     vel.y -= 9.8*dt;
     rig.position.addScaledVector(vel, dt);
   }
-  // keep body out of solids and above the floor
-  const body = head.clone().add(push); body.y -= .35;
-  if (!touching) body.addScaledVector(vel, dt);
-  const before = body.clone();
-  if (collide(body,.22)){
-    const fix = body.sub(before); rig.position.add(fix);
-    if (fix.y>0 && vel.y<0) { vel.y=0; vel.x*=.8; vel.z*=.8; }
+  // the only body collision is a ball around your head
+  const ball_ = head.clone().add(push);
+  if (!touching) ball_.addScaledVector(vel, dt);
+  const before = ball_.clone();
+  if (collide(ball_,.25)){
+    const fix = ball_.sub(before); rig.position.add(fix);
+    if (fix.y>0 && vel.y<0) { vel.y=0; vel.x*=.85; vel.z*=.85; }
+    if (fix.y<0 && vel.y>0) vel.y=0;
   }
-  if (rig.position.y<0){ rig.position.y=0; vel.y=Math.max(vel.y,0); if(!touching){vel.x*=.8; vel.z*=.8;} }
 }
 
 function snapTurn(){
@@ -185,7 +271,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(()=>{
   const dt = Math.min(clock.getDelta(), .033) || .016;
   if (renderer.xr.isPresenting){
-    snapTurn(); move(dt);
+    snapTurn(); move(dt); animateBody(dt);
     safe -= dt;
     camera.getWorldPosition(head);
     for (const m of monsters){
@@ -194,12 +280,13 @@ renderer.setAnimationLoop(()=>{
       m.lookAt(head.x, m.position.y, head.z);
       if (safe<0 && dist>.1) m.position.addScaledVector(to.normalize(), Math.min(1.6*dt, dist));
       m.children[0].scale.y = 1.3 + Math.sin(clock.elapsedTime*4)*.04;
-      if (safe<0 && dist<.8 && height<2.6) caught();
+      if (safe<0 && dist<1 && height<2.6) caught();
     }
   }
   for (const d of drops) if (d.visible){
     d.userData.v.y -= 9.8*dt; d.position.addScaledVector(d.userData.v, dt);
-    if (d.position.y<.02){ d.position.y=.02; d.userData.v.set(0,0,0); }
+    if (d.position.y<.02){ d.position.y=.02; d.userData.v.set(0,0,0); d.scale.set(3,.15,3); }
+    if ((d.userData.life-=dt)<0) d.visible=false;
   }
   flash.material.opacity = Math.max(0, flash.material.opacity - dt*.7);
   renderer.render(scene, camera);
