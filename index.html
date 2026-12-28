@@ -7,14 +7,19 @@
 <style>
 body{margin:0;overflow:hidden;background:#0d1420;font-family:sans-serif;color:#e8f0ff}
 h1{position:fixed;top:12px;left:16px;margin:0;font-size:22px;pointer-events:none}
+#title{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;padding-top:7vh;pointer-events:none;
+background:linear-gradient(rgba(5,8,14,.85),transparent 45%,transparent 70%,rgba(5,8,14,.9))}
+#title h1{position:static;font:400 clamp(48px,13vw,150px)/1 Creepster,fantasy;color:#e8f0ff;text-shadow:0 0 24px #b3121f,0 6px 0 #5a070d}
+#title p{margin:8px 0;font-size:clamp(14px,2.5vw,22px);letter-spacing:1px}
 </style>
+<link href="https://fonts.googleapis.com/css2?family=Creepster&display=swap" rel="stylesheet">
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
 "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
 </head>
 <body>
-<h1>Night Apes</h1>
+<div id="title"><h1>Night Apes</h1><p>Climb. Hide. Don’t get caught.</p></div>
 <script type="module">
 import * as THREE from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
@@ -467,10 +472,29 @@ function snapTurn(){
   hands.forEach(h=>h.anchor=null);
 }
 
+// ---- title screen scene (the view before entering VR) ----
+const title=document.getElementById('title');
+function pose(){
+  body3d.visible=false; rig.position.set(0,0,3); rig.quaternion.identity();
+  [[2,-1.9,19],[3,2.1,20.5]].forEach(([i,x,z])=>{ monsters[i].position.set(x,0,z); monsters[i].rotation.set(0,Math.PI+x*.12,0); });
+  title.style.display='flex';
+}
+pose();
+renderer.xr.addEventListener('sessionstart',()=>{
+  title.style.display='none'; camera.position.set(0,1.5,0); camera.quaternion.identity();
+  monsters.forEach(m=>{ m.position.copy(m.userData.home); m.userData.state=0; m.userData.t=0; });
+  safe=3; vel.set(0,0,0);
+});
+renderer.xr.addEventListener('sessionend',pose);
 const clock = new THREE.Clock();
 const last=[V(),V()];
 renderer.setAnimationLoop(()=>{
   const dt = Math.min(clock.getDelta(), .033) || .016;
+  if (!renderer.xr.isPresenting){
+    const t=clock.elapsedTime;
+    camera.position.set(Math.sin(t*.25)*.6, 1.1, 11.5); camera.lookAt(0,2.1,20);
+    for (const i of [2,3]) monsters[i].children[2].position.y=1.98+Math.sin(t*2+i)*.04;
+  }
   weather(dt);
   if (renderer.xr.isPresenting){
     snapTurn(); move(dt); animateBody(dt); touchPads(dt);
