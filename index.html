@@ -18,6 +18,7 @@ h1{position:fixed;top:12px;left:16px;margin:0;font-size:22px;pointer-events:none
 <script type="module">
 import * as THREE from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 
 const V = () => new THREE.Vector3();
@@ -47,44 +48,107 @@ function block(x,y,z,w,h,d,color,visible=true){
   if (visible) mesh(new THREE.BoxGeometry(w,h,d), mat(color), scene, x,y,z);
   solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x,y,z), new THREE.Vector3(w,h,d)));
 }
-// speckled texture for ground, bark and stone
-function speckle(base, repeat){
-  const c=document.createElement('canvas'); c.width=c.height=256;
-  const g=c.getContext('2d'); g.fillStyle=base; g.fillRect(0,0,256,256);
-  for (let i=0;i<3500;i++){
-    g.fillStyle=Math.random()<.5?'rgba(0,0,0,.22)':'rgba(255,255,220,.14)';
-    g.fillRect(Math.random()*256, Math.random()*256, 2+Math.random()*4, 2+Math.random()*9);
-  }
-  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping;
-  t.repeat.set(repeat,repeat); t.colorSpace=THREE.SRGBColorSpace; return t;
+// ---- painted textures ----
+const R=Math.random;
+function paint(draw){
+  const c=document.createElement('canvas'); c.width=c.height=256; const g=c.getContext('2d'); draw(g);
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=4; return t;
 }
-const textured=(base,n)=>new THREE.MeshStandardMaterial({map:speckle(base,n), roughness:.95});
+const box2=(g,c,x,y,w,h)=>{ g.fillStyle=c; g.fillRect(x,y,w,h); };
+const grain=(g,n,w,h)=>{ for(let i=0;i<n;i++) box2(g, R()<.5?'rgba(0,0,0,.18)':'rgba(255,255,255,.1)', R()*256,R()*256, 1+R()*w, 1+R()*h); };
+const std=(map,extra={})=>new THREE.MeshStandardMaterial({map, roughness:.85, ...extra});
+const concrete=std(paint(g=>{ box2(g,'#8d9194',0,0,256,256); grain(g,5000,3,3);
+  for(let i=0;i<14;i++) box2(g,'rgba(40,35,20,.12)',R()*256,R()*150,3+R()*8,40+R()*100);
+  box2(g,'#55595d',0,0,256,4); box2(g,'#55595d',0,0,4,256); }));
+const tiles=std(paint(g=>{ for(let i=0;i<16;i++) box2(g,(i+(i>>2))%2?'#4d545c':'#646c74',(i%4)*64,(i>>2)*64,62,62); grain(g,3000,4,2); }),{roughness:.5,metalness:.2});
+const metal=std(paint(g=>{ box2(g,'#67727e',0,0,256,256); grain(g,1500,30,1);
+  for(const y of [0,128]){ box2(g,'#2f353c',0,y,256,5); for(let x=16;x<256;x+=32){ box2(g,'#c3ccd4',x,y+12,6,6); box2(g,'#2f353c',x,y+17,6,3); } } }),{metalness:.55,roughness:.45});
+const wood=std(paint(g=>{ for(let x=0;x<256;x+=42){ box2(g,x%84?'#8a5a2c':'#9d6a36',x,0,40,256); } grain(g,2500,2,22);
+  g.strokeStyle='#4e2f14'; g.lineWidth=22; g.strokeRect(0,0,256,256); }));
+const hazard=std(paint(g=>{ box2(g,'#e8b91e',0,0,256,256); g.fillStyle='#17171a';
+  for(let x=-256;x<256;x+=128){ g.beginPath(); g.moveTo(x,0); g.lineTo(x+64,0); g.lineTo(x+320,256); g.lineTo(x+256,256); g.fill(); } }));
+const grass=std(paint(g=>{ box2(g,'#34502c',0,0,256,256); for(let i=0;i<30;i++) box2(g,'rgba(75,55,35,.35)',R()*230,R()*230,10+R()*30,8+R()*22); grain(g,6000,2,7); }),{roughness:1});
+const bark=std(paint(g=>{ box2(g,'#5c4030',0,0,256,256); grain(g,2200,5,40); }),{roughness:1});
+const furTex=paint(g=>{ box2(g,'#d8d8d8',0,0,256,256); g.lineWidth=1.5;
+  for(let i=0;i<2600;i++){ const x=R()*256,y=R()*256; g.strokeStyle=R()<.5?'#8c8c8c':'#ffffff'; g.beginPath(); g.moveTo(x,y); g.lineTo(x+R()*4-2,y+6+R()*9); g.stroke(); } });
+const glow=new THREE.MeshBasicMaterial({color:0xbfe8ff}), ooze=new THREE.MeshBasicMaterial({color:0x58f08a}),
+  red=new THREE.MeshBasicMaterial({color:0xff4034}), lamp=new THREE.MeshBasicMaterial({color:0xffd58a});
+const pipeM=mat(0xa0522d,{metalness:.6,roughness:.4}), black=mat(0x1b1e22), cloth=mat(0x7b2d35), leaf=mat(0x1f4a38), blade=mat(0x4b7a37);
+
+// static scenery is collected here, then merged so the headset can draw it fast
+const W=new THREE.Group();
+const put=(geo,m,x,y,z,rx=0,ry=0,rz=0)=>{ const o=mesh(geo,m,W,x,y,z); o.rotation.set(rx,ry,rz); return o; };
+const cube=(x,y,z,w,h,d,m)=>put(new THREE.BoxGeometry(w,h,d),m,x,y,z);
+const solid=(x,y,z,w,h,d,m)=>{ block(x,y,z,w,h,d,0,false); return cube(x,y,z,w,h,d,m); };
+const tube=(x,y,z,r,len,m,rx=0,rz=0)=>put(new THREE.CylinderGeometry(r,r,len,10),m,x,y,z,rx,0,rz);
 block(0,-.5,0, 100,1,100, 0, false);
-const flat=(w,d,m,x,y,z)=>{ mesh(new THREE.PlaneGeometry(w,d), m, scene, x,y,z).rotation.x=-Math.PI/2; };
-flat(100,100,textured('#3f5a34',28),0,0,0);
-flat(36,38,textured('#6d737c',10),0,.01,-11);
-const wallM=textured('#8a9099',3), crateM=textured('#9a6b35',1), bark=textured('#6b4730',2), metal=mat(0x55616e,{metalness:.6,roughness:.4});
-function solid(x,y,z,w,h,d,m){ block(x,y,z,w,h,d,0,false); return mesh(new THREE.BoxGeometry(w,h,d), m, scene, x,y,z); }
-for (const x of [-18,18]) solid(x,3.5,-11, .6,7,38, wallM);
-solid(0,3.5,-30, 36,7,.6, wallM);
-for (const z of [-4,8]){ for (const s of [-1,1]) solid(s*10,3.5,z, 16,7,.6, wallM); solid(0,5.5,z, 4,3,.6, wallM); }
-solid(0,7.3,-11, 36.6,.6,38.6, textured('#444a52',8));
-const glow=new THREE.MeshBasicMaterial({color:0xbfe8ff});
+cube(0,-.5,0,100,1,100,grass); cube(0,-.04,-11,36,.1,38,tiles);
+for (const x of [-18,18]){ solid(x,3.5,-11,.6,7,38,concrete); for(let z=-28;z<8;z+=6) cube(x*.975,3.5,z,.4,7,.5,metal); }
+solid(0,3.5,-30,36,7,.6,concrete);
+for (const z of [-4,8]){
+  for (const s of [-1,1]){ solid(s*10,3.5,z,16,7,.6,concrete); cube(s*10,.25,z,16,.5,.72,black); cube(s*10,1.1,z,16,.12,.68,hazard); cube(s*2.15,2,z,.3,4,.8,hazard); }
+  solid(0,5.5,z,4,3,.6,metal); cube(0,4.15,z,4.6,.3,.8,hazard); cube(0,4.5,z+.35,.8,.2,.1,red); cube(0,4.5,z-.35,.8,.2,.1,red);
+}
+solid(0,7.3,-11,36.6,.6,38.6,metal);
 for (const z of [2,-11,-23]){
-  for (const x of [-9,9]) mesh(new THREE.BoxGeometry(5,.08,.4), glow, scene, x,6.95,z);
-  const l=new THREE.PointLight(0xbfe0ff,30,28); l.position.set(0,5.5,z); scene.add(l);
+  cube(0,6.8,z,35,.35,.3,black);
+  for (const x of [-9,9]){ cube(x,6.9,z+2,3,.12,.7,black); cube(x,6.83,z+2,2.7,.05,.45,glow); }
+  const l=new THREE.PointLight(0xcfe4ff,34,28); l.position.set(0,5.5,z); scene.add(l);
 }
+// safe room: sofa, rug, lockers, plants, notice board
+cube(0,.02,2.5,6,.02,5,cloth);
+solid(-10,.45,6.6,4,.9,1.4,cloth); cube(-10,1.3,7.3,4,1,.3,cloth); for(const s of [-1,1]) cube(-10+s*2.1,.9,6.6,.3,.7,1.4,cloth);
+for (let i=0;i<6;i++){ solid(7+i*1.1,1.3,-3.3,1,2.6,.8,metal); cube(7+i*1.1,2.1,-2.88,.5,.25,.03,black); cube(7.35+i*1.1,1.3,-2.87,.08,.3,.05,hazard); }
+cube(9,3,7.65,5,2,.1,wood); for(let i=0;i<8;i++) cube(7+(i%4)*1.3,2.6+(i>>2)*.8,7.57,.8,.6,.02,i%3?concrete:hazard);
+for (const x of [-16,16]){ tube(x,.4,6,.5,.8,pipeM); put(new THREE.IcosahedronGeometry(.8,1),leaf,x,1.4,6); }
+// lab hall: pillars, pipes, specimen tanks, consoles, barrels, crates, catwalks
 for (const x of [-9,9]) for (const z of [-11,-18,-25]){
-  solid(x,3.5,z, 1.2,7,1.2, metal);
-  solid(x*.55,.8,z+3, 1.6,1.6,1.6, crateM);
-  solid(x*1.6,2.6,z, 4,.3,3, metal);
+  solid(x,3.5,z,1.2,7,1.2,metal); cube(x,.3,z,1.6,.6,1.6,hazard); cube(x,6.5,z,1.6,.3,1.6,black);
+  solid(x*.55,.8,z+3,1.6,1.6,1.6,wood); cube(x*.55+.2,1.95,z+3,.7,.7,.7,wood);
+  solid(x*1.6,2.6,z,4,.3,3,metal); cube(x*1.4,3.3,z,.08,.08,3,hazard); for(const k of [-1.4,0,1.4]) tube(x*1.4,3,z+k,.04,.6,black);
+  for (let k=0;k<3;k++) tube(x*1.2+k*.45,.6,z-2.5+(k%2)*.4,.3,1.2,k%2?hazard:pipeM);
 }
-for (let i=0;i<22;i++){
-  const x=((i*17)%50)-25, z=13+((i*29)%34), h=4+i%3;
-  block(x,h/2,z, .8,h,.8,0,false);
-  mesh(new THREE.CylinderGeometry(.3,.6,h,9), bark, scene, x,h/2,z);
-  for (let k=0;k<3;k++) mesh(new THREE.ConeGeometry(2-k*.5,1.8,9), mat(0x1f4a38), scene, x,h+k*.9,z);
-  if (i%3===0) solid(x+3,.7,z, 2,1.4,1.8, wallM);
+for (const s of [-1,1]){
+  for (const y of [4.6,5.2,5.8]) tube(s*17.4,y,-17,.14+(y%1)*.1,25,pipeM,Math.PI/2);
+  for (let z=-27;z<-6;z+=5){ tube(s*16,.25,z,.9,.5,black); tube(s*16,1.7,z,.65,2.4,ooze); tube(s*16,3.1,z,.9,.4,black);
+    put(new THREE.IcosahedronGeometry(.35,1),black,s*15.4,1.8,z); for(const y of [1,2.4]) put(new THREE.TorusGeometry(.69,.05,6,20),metal,s*16,y,z,Math.PI/2); }
+}
+for (let x=-6;x<=6;x+=3){
+  solid(x,.55,-28.8,2.4,1.1,1.2,metal); cube(x,1.7,-29.2,1.9,1.1,.1,black); cube(x,1.7,-29.13,1.7,.9,.02,x%2?ooze:glow);
+  for(let k=0;k<6;k++) cube(x-.8+k*.32,1.13,-28.6,.18,.06,.18,[red,lamp,ooze][k%3]);
+}
+for (let x=-12;x<=12;x+=6) for(const y of [4,5]) cube(x,y,-29.65,2,.6,.1,black);
+// outdoors: path, forest, grass, rocks, fence, lamp posts, puddles
+cube(0,.02,24,4,.02,32,concrete);
+for (let i=0;i<24;i++){
+  const x=((i*17)%50)-25, z=13+((i*29)%34), h=4+i%3; if (Math.abs(x)<3) continue;
+  block(x,h/2,z,.8,h,.8,0,false); put(new THREE.CylinderGeometry(.3,.6,h,9),bark,x,h/2,z);
+  for (let k=0;k<4;k++) put(new THREE.ConeGeometry(2.2-k*.45,1.7,9),leaf,x,h+k*.8-.4,z,0,k,0);
+  for (let k=0;k<3;k++) tube(x+Math.cos(k*2)*.6,.12,z+Math.sin(k*2)*.6,.12,.9,bark,Math.sin(k*2)*1.3,-Math.cos(k*2)*1.3);
+  if (i%3===0){ block(x+3,.7,z,1.8,1.4,1.6,0,false); put(new THREE.DodecahedronGeometry(1.05,0),concrete,x+3,.6,z,i,i,0); }
+}
+for (let i=0;i<700;i++) put(new THREE.ConeGeometry(.04,.25+R()*.3,3),blade,R()*60-30,.15,9+R()*40,R()*.4-.2,R()*3,R()*.4-.2);
+for (let x=-31;x<=31;x+=2){ solid(x,1.5,50,.15,3,.15,metal); cube(x+1,2.6,50,2,.08,.08,black); cube(x+1,1.4,50,2,.08,.08,black); }
+for (const z of [13,27,41]){ tube(2.8,1.8,z,.08,3.6,black); cube(2.6,3.6,z,.5,.2,.3,black); cube(2.55,3.47,z,.3,.06,.2,lamp);
+  const l=new THREE.PointLight(0xffc06a,14,12); l.position.set(2.5,3.3,z); scene.add(l); }
+for (let i=0;i<14;i++) put(new THREE.CircleGeometry(.4+R(),16),mat(0x6f8aa6,{metalness:.9,roughness:.12}),R()*24-12,.045,10+R()*34,-Math.PI/2);
+
+// merge by material, with evenly sized texture coordinates
+{
+  W.updateMatrixWorld(true); const groups=new Map();
+  W.children.forEach(o=>{
+    const g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+    if (o.material.map){
+      const p=g.attributes.position, n=g.attributes.normal, uv=g.attributes.uv;
+      for (let i=0;i<p.count;i++){
+        const ax=Math.abs(n.getX(i)), ay=Math.abs(n.getY(i)), az=Math.abs(n.getZ(i));
+        uv.setXY(i, (ax>ay&&ax>az?p.getZ(i):p.getX(i))/2.5, (ay>ax&&ay>=az?p.getZ(i):p.getY(i))/2.5);
+      }
+    }
+    if (!groups.has(o.material)) groups.set(o.material,[]);
+    groups.get(o.material).push(g);
+  });
+  for (const [m,list] of groups) scene.add(new THREE.Mesh(mergeGeometries(list),m));
 }
 rig.position.set(0,0,3);
 
@@ -114,39 +178,48 @@ function collide(p, r){
   return hit;
 }
 
-// ---- body and jointed hands ----
-const fur = mat(0x454b5a, {flatShading:false}), skin = mat(0xb58670, {flatShading:false});
-const ball=(r,m,parent,x=0,y=0,z=0)=>mesh(new THREE.SphereGeometry(r,16,12), m, parent,x,y,z);
-const capsule=(r,l,m,parent,x,y,z)=>{ const o=mesh(new THREE.CapsuleGeometry(r,l,4,10), m, parent,x,y,z); o.rotation.x=Math.PI/2; return o; };
+// ---- your gorilla ----
+const fur=mat(0x454b5a,{map:furTex,flatShading:false,roughness:.9}), skin=mat(0x9c6f5e,{flatShading:false,roughness:.65}), nail=mat(0x241a18,{roughness:.35});
+const ball=(r,m,parent,x=0,y=0,z=0,sx=1,sy=1,sz=1)=>{ const o=mesh(new THREE.SphereGeometry(r,20,14),m,parent,x,y,z); o.scale.set(sx,sy,sz); return o; };
+const capsule=(r,l,m,parent,x,y,z)=>{ const o=mesh(new THREE.CapsuleGeometry(r,l,4,10),m,parent,x,y,z); o.rotation.x=Math.PI/2; return o; };
 function finger(parent,x,z,r){
   const base=new THREE.Group(); base.position.set(x,0,z); parent.add(base);
-  capsule(r,.035,skin,base,0,0,-.028);
+  ball(r*1.25,fur,base,0,.004,0); capsule(r,.035,fur,base,0,0,-.028);
   const tip=new THREE.Group(); tip.position.z=-.056; base.add(tip);
-  capsule(r*.9,.028,skin,tip,0,0,-.022);
+  ball(r*1.05,skin,tip); capsule(r*.92,.03,skin,tip,0,0,-.022);
+  ball(r*.6,nail,tip,0,r*.65,-.035,1,.45,1.6);
   return [base,tip];
 }
-function buildHand(h,s){ // s: 1 right, -1 left
+function buildHand(h,s){
   h.model.clear();
   const inner=new THREE.Group(); inner.rotation.z=-s*Math.PI/2; h.model.add(inner);
-  ball(.06,fur,inner,0,.008,.015).scale.set(1,.55,1.1);
-  ball(.052,skin,inner,0,-.01,.01).scale.set(.95,.45,1.05);
-  h.fingers=[-1.5,-.5,.5,1.5].map(k=>finger(inner, s*k*.03, -.045, .015));
-  h.thumb=finger(inner, -s*.055, .01, .018); h.thumb[0].rotation.y=s*.7;
+  ball(.062,fur,inner,0,.01,.012,1.1,.55,1.15);
+  ball(.054,skin,inner,0,-.012,.008,1,.42,1.1);
+  ball(.026,skin,inner,-s*.032,-.025,.035,1,.6,1.3);
+  ball(.05,fur,inner,0,0,.075,1,.8,1.2);
+  h.fingers=[-1.5,-.5,.5,1.5].map(k=>finger(inner,s*k*.031,-.047,.0165));
+  h.thumb=finger(inner,-s*.058,.012,.02); h.thumb[0].rotation.y=s*.7;
 }
-const hands = [0,1].map(i=>{
-  const ctrl = renderer.xr.getController(i); rig.add(ctrl);
-  const model = new THREE.Group(); scene.add(model);
-  const h={ctrl, model, anchor:null, side:i?1:-1, src:null, curl:[0,0,0]};
+const hands=[0,1].map(i=>{
+  const ctrl=renderer.xr.getController(i); rig.add(ctrl);
+  const model=new THREE.Group(); scene.add(model);
+  const h={ctrl,model,anchor:null,n:V(),prev:V(),side:i?1:-1,src:null,curl:[0,0,0]};
   buildHand(h,h.side);
-  ctrl.addEventListener('connected', e=>{ h.src=e.data; h.side=e.data.handedness==='left'?-1:1; buildHand(h,h.side); });
+  ctrl.addEventListener('connected',e=>{ h.src=e.data; h.side=e.data.handedness==='left'?-1:1; buildHand(h,h.side); });
   return h;
 });
 const body3d=new THREE.Group(); scene.add(body3d); body3d.visible=false;
-ball(.2,fur,body3d,0,-.42,.14).scale.set(1.15,1.2,.8);
-ball(.13,skin,body3d,0,-.4,.02).scale.set(1,1.1,.4);
-ball(.15,fur,body3d,0,-.64,.16);
+ball(.2,fur,body3d,0,-.43,.15,1.45,1,.85);
+for (const s of [-1,1]){
+  ball(.12,fur,body3d,s*.23,-.34,.13,1,.95,1);
+  ball(.095,skin,body3d,s*.085,-.42,.015,1,.75,.4);
+  ball(.11,fur,body3d,s*.11,-.73,.18);
+}
+ball(.16,fur,body3d,0,-.6,.17,1.1,1.1,.85);
+for (let k=0;k<3;k++) for (const s of [-1,1]) ball(.045,skin,body3d,s*.045,-.53-k*.07,.045+k*.008,1,.7,.4);
+
 const up=new THREE.Vector3(0,1,0);
-const bone3 = r=>mesh(new THREE.CylinderGeometry(r*.8,r,1,10), fur);
+const bone3=a=>mesh(new THREE.LatheGeometry([[.001,-.53],[a*.75,-.48],[a,-.2],[a*1.25,.12],[a*.95,.38],[a*.6,.5],[.001,.53]].map(([x,y])=>new THREE.Vector2(x,y)),16),fur);
 function stretch(o,a,b){
   const d=b.clone().sub(a), len=d.length();
   o.position.copy(a).addScaledVector(d,.5); o.scale.y=len||.001;
@@ -176,8 +249,16 @@ function animateBody(dt){
 
 // ---- your face and hats (shown only in the mirror) ----
 const face=new THREE.Group(); body3d.add(face); face.visible=false;
-ball(.15,fur,face); ball(.11,skin,face,0,-.03,-.07);
-for (const s of [-1,1]){ ball(.022,mat(0x0a0a0a),face,s*.045,.02,-.175); ball(.045,skin,face,s*.155,0,0); }
+ball(.15,fur,face,0,0,0,1,1.1,1);
+ball(.09,fur,face,0,.14,.02,.8,1,1.1);
+ball(.105,skin,face,0,-.025,-.08,1,1,.7);
+ball(.085,skin,face,0,-.08,-.12,1.15,.75,.9);
+ball(.05,fur,face,0,.065,-.125,2.2,.55,.8);
+for (const s of [-1,1]){
+  ball(.022,nail,face,s*.043,.025,-.165); ball(.006,glow,face,s*.037,.033,-.186);
+  ball(.014,nail,face,s*.022,-.045,-.197); ball(.045,skin,face,s*.155,0,0,.5,1,1);
+}
+ball(.06,nail,face,0,-.105,-.185,1,.12,.2);
 const gold=mat(0xffc93c,{metalness:.8,roughness:.25}), dark=mat(0x17171d);
 const hats=[0,1,2,3].map(()=>{ const g=new THREE.Group(); face.add(g); return g; });
 mesh(new THREE.CylinderGeometry(.11,.11,.09,8,1,true), gold, hats[1], 0,.16,0).material.side=THREE.DoubleSide;
@@ -216,7 +297,7 @@ function lumpy(radius, detail, amount){
 const bone=mat(0xd9d0b4,{roughness:.4});
 function makeMonster(type,x,z,color,eyes){
   const m=new THREE.Group(); m.position.set(x,0,z); scene.add(m);
-  const hide=mat(color,{roughness:.7}), lit=new THREE.MeshBasicMaterial({color:eyes, fog:false});
+  const hide=mat(color,{map:furTex,flatShading:false,roughness:.75}), lit=new THREE.MeshBasicMaterial({color:eyes, fog:false});
   mesh(lumpy(.6,4,.22), hide, m, 0,1.45,0).scale.set(1.25,1.1,.85);
   mesh(lumpy(.38,3,.2), hide, m, 0,1.1,-.2);
   mesh(lumpy(.32,3,.15), hide, m, 0,1.98,.42);
@@ -333,20 +414,30 @@ function move(dt){
   camera.getWorldPosition(head);
   const push=V(); let touching=0;
   for (const h of hands){
-    const t = h.ctrl.getWorldPosition(V());
-    t.sub(head).multiplyScalar(1.35).add(head); // longer gorilla arms
-    const solved = t.clone();
-    if (collide(solved, h.anchor ? .14 : .09)){
-      h.anchor ??= solved.clone();
-      push.add(h.anchor.clone().sub(t)); touching++;
-      h.model.position.copy(h.anchor);
-    } else { h.anchor=null; h.model.position.copy(t); }
+    const local=h.ctrl.position.clone();
+    const t=h.ctrl.getWorldPosition(V());
+    t.sub(head).multiplyScalar(1.35).add(head);
+    // let go the moment the hand lifts off the surface or stretches too far
+    if (h.anchor){
+      const lift=local.clone().sub(h.prev).applyQuaternion(rig.quaternion).dot(h.n);
+      if (lift>.004 || t.distanceTo(h.anchor)>.45) h.anchor=null;
+    }
+    h.prev.copy(local);
+    if (!h.anchor){
+      const solved=t.clone();
+      if (collide(solved,.08)){
+        h.anchor=solved; h.n.copy(solved).sub(t);
+        if (h.n.lengthSq()<1e-8) h.n.set(0,1,0); h.n.normalize();
+      }
+    }
+    if (h.anchor){ push.add(h.anchor.clone().sub(t)); touching++; h.model.position.copy(h.anchor); }
+    else h.model.position.copy(t);
     h.ctrl.getWorldQuaternion(h.model.quaternion);
   }
   if (touching){
     push.divideScalar(touching).clampLength(0,.25);
     rig.position.add(push);
-    vel.lerp(push.clone().divideScalar(dt).multiplyScalar(1.1).clampLength(0,7), .35);
+    vel.lerp(push.clone().divideScalar(dt).multiplyScalar(1.3).clampLength(0,8), .5);
   } else {
     vel.y -= 9.8*dt;
     rig.position.addScaledVector(vel, dt);
@@ -357,7 +448,7 @@ function move(dt){
   const before = ball_.clone();
   if (collide(ball_,.25)){
     const fix = ball_.sub(before); rig.position.add(fix);
-    if (fix.y>0 && vel.y<0) { vel.y=0; vel.x*=.85; vel.z*=.85; }
+    if (fix.y>0 && vel.y<0) { vel.y=0; vel.x*=.98; vel.z*=.98; }
     if (fix.y<0 && vel.y>0) vel.y=0;
   }
 }
