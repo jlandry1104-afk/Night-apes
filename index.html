@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Apes</title>
+<style>
+body{margin:0;overflow:hidden;background:#0d1420;font-family:sans-serif;color:#e8f0ff}
+h1{position:fixed;top:12px;left:16px;margin:0;font-size:22px;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<h1>Night Apes</h1>
+<script type="module">
+import * as THREE from 'three';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+
+const V = () => new THREE.Vector3();
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1420);
+scene.fog = new THREE.Fog(0x0d1420, 8, 40);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .05, 100);
+camera.position.set(0, 1.5, 0);
+const rig = new THREE.Group();
+rig.add(camera); scene.add(rig);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.append(renderer.domElement, VRButton.createButton(renderer));
+scene.add(new THREE.HemisphereLight(0x8fb4ff, 0x233018, 1.4));
+const moon = new THREE.DirectionalLight(0xcfe0ff, 2);
+moon.position.set(5, 12, 3); scene.add(moon);
+
+const mat = (c, extra={}) => new THREE.MeshStandardMaterial({color:c, flatShading:true, roughness:.9, ...extra});
+const mesh = (g, m, parent=scene, x=0, y=0, z=0) => {
+  const o = new THREE.Mesh(g, m); o.position.set(x,y,z); parent.add(o); return o;
+};
+
+// ---- world: every solid is a box you can grab ----
+const solids = [];
+function block(x,y,z,w,h,d,color){
+  mesh(new THREE.BoxGeometry(w,h,d), mat(color), scene, x,y,z);
+  solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x,y,z), new THREE.Vector3(w,h,d)));
+}
+block(0,-.5,0, 60,1,60, 0x26351f);
+for (let i=0;i<18;i++){
+  const a=i*2.4, r=4+i*.8, x=Math.cos(a)*r, z=Math.sin(a)*r, h=4+(i%3);
+  block(x,h/2,z, .8,h,.8, 0x4a3426);
+  block(x,h+.3,z, 2.6,.6,2.6, 0x1f4a32);
+}
+[[2,-3,1],[-3,-2,1.6],[4,3,2.2],[-4,4,3]].forEach(([x,z,h])=>block(x,h/2,z,1.8,h,1.8,0x55606e));
+
+// pushes point p out of solids; returns true if it was touching
+function collide(p, r){
+  let hit=false;
+  for (const b of solids){
+    const c = b.clampPoint(p, V()), d = p.distanceTo(c);
+    if (d >= r) continue;
+    hit=true;
+    if (d > 1e-5) { p.copy(c.add(p.clone().sub(c).setLength(r))); continue; }
+    const exits = ['x','y','z'].flatMap(k=>[[k,b.min[k]-r-p[k]],[k,b.max[k]+r-p[k]]]);
+    exits.sort((a,b)=>Math.abs(a[1])-Math.abs(b[1]));
+    p[exits[0][0]] += exits[0][1];
+  }
+  return hit;
+}
+
+// ---- gorilla hands ----
+const fur = mat(0x3b3f4a), skin = mat(0x8a6a5a);
+const hands = [0,1].map(i=>{
+  const ctrl = renderer.xr.getController(i); rig.add(ctrl);
+  const model = new THREE.Group(); scene.add(model);
+  mesh(new THREE.IcosahedronGeometry(.09,1), fur, model);
+  for (let f=-1; f<=1; f++) mesh(new THREE.CapsuleGeometry(.022,.07,3,6), skin, model, f*.048,0,-.09).rotation.x=Math.PI/2;
+  return {ctrl, model, anchor:null};
+});
+
+// ---- monsters ----
+function lumpy(radius, detail, amount){
+  const g = new THREE.IcosahedronGeometry(radius, detail), p=g.attributes.position, v=V();
+  for (let i=0;i<p.count;i++){
+    v.fromBufferAttribute(p,i);
+    v.multiplyScalar(1 + Math.sin(v.x*17)*Math.sin(v.y*13)*Math.sin(v.z*19)*amount);
+    p.setXYZ(i,v.x,v.y,v.z);
+  }
+  g.computeVertexNormals(); return g;
+}
+const hide = mat(0x6b4b55), bone = mat(0xd9d0b4, {roughness:.5});
+const eye = new THREE.MeshBasicMaterial({color:0xff3b1f, fog:false});
+function makeMonster(x,z){
+  const m = new THREE.Group(); m.position.set(x,0,z); scene.add(m);
+  mesh(lumpy(.5,4,.25), hide, m, 0,1.1,0).scale.set(1,1.3,.8);
+  mesh(lumpy(.3,3,.18), hide, m, 0,1.85,.25);
+  for (const s of [-1,1]){
+    mesh(new THREE.SphereGeometry(.05,8,8), eye, m, s*.12,1.92,.52);
+    mesh(new THREE.ConeGeometry(.07,.4,8), bone, m, s*.2,2.2,.2).rotation.z=-s*.5;
+    mesh(new THREE.CapsuleGeometry(.11,.9,4,8), hide, m, s*.62,.95,.1).rotation.z=s*.25;
+    for (let c=-1;c<=1;c++) mesh(new THREE.ConeGeometry(.025,.2,6), bone, m, s*.75+c*.06,.3,.18).rotation.x=Math.PI;
+    mesh(new THREE.CapsuleGeometry(.14,.35,4,8), hide, m, s*.23,.33,0);
+  }
+  for (let t=0;t<6;t++) mesh(new THREE.ConeGeometry(.022,.1,6), bone, m, -.125+t*.05,1.73,.52).rotation.x=Math.PI;
+  m.userData.home = m.position.clone();
+  return m;
+}
+const monsters = [makeMonster(9,-9), makeMonster(-11,7)];
+
+// ---- blood splash and caught flash ----
+const drops = Array.from({length:60},()=>{
+  const d = mesh(new THREE.TetrahedronGeometry(.035), mat(0x8c0d12));
+  d.visible=false; d.userData.v=V(); return d;
+});
+const flash = mesh(new THREE.SphereGeometry(.3,16,8),
+  new THREE.MeshBasicMaterial({color:0x6e0008, side:THREE.BackSide, transparent:true, opacity:0, depthTest:false, fog:false}), camera);
+flash.renderOrder=9;
+
+let safe=3;
+const vel=V(), head=V(), turnAxis=new THREE.Vector3(0,1,0);
+let turned=false;
+function caught(){
+  camera.getWorldPosition(head);
+  for (const d of drops){
+    d.visible=true;
+    d.position.copy(head).add(new THREE.Vector3(0,-.3,0));
+    d.userData.v.set(Math.random()-.5, Math.random(), Math.random()-.5).multiplyScalar(4);
+  }
+  flash.material.opacity=.8;
+  rig.position.set(0,0,0); vel.set(0,0,0); safe=3;
+  hands.forEach(h=>h.anchor=null);
+  monsters.forEach(m=>m.position.copy(m.userData.home));
+}
+
+function move(dt){
+  rig.updateMatrixWorld(true);
+  camera.getWorldPosition(head);
+  const push=V(); let touching=0;
+  for (const h of hands){
+    const t = h.ctrl.getWorldPosition(V());
+    t.sub(head).multiplyScalar(1.35).add(head); // longer gorilla arms
+    const solved = t.clone();
+    if (collide(solved, h.anchor ? .14 : .09)){
+      h.anchor ??= solved.clone();
+      push.add(h.anchor.clone().sub(t)); touching++;
+      h.model.position.copy(h.anchor);
+    } else { h.anchor=null; h.model.position.copy(t); }
+    h.ctrl.getWorldQuaternion(h.model.quaternion);
+  }
+  if (touching){
+    push.divideScalar(touching).clampLength(0,.25);
+    rig.position.add(push);
+    vel.lerp(push.clone().divideScalar(dt).multiplyScalar(1.1).clampLength(0,7), .35);
+  } else {
+    vel.y -= 9.8*dt;
+    rig.position.addScaledVector(vel, dt);
+  }
+  // keep body out of solids and above the floor
+  const body = head.clone().add(push); body.y -= .35;
+  if (!touching) body.addScaledVector(vel, dt);
+  const before = body.clone();
+  if (collide(body,.22)){
+    const fix = body.sub(before); rig.position.add(fix);
+    if (fix.y>0 && vel.y<0) { vel.y=0; vel.x*=.8; vel.z*=.8; }
+  }
+  if (rig.position.y<0){ rig.position.y=0; vel.y=Math.max(vel.y,0); if(!touching){vel.x*=.8; vel.z*=.8;} }
+}
+
+function snapTurn(){
+  const session = renderer.xr.getSession(); if (!session) return;
+  let x=0;
+  for (const s of session.inputSources) if (s.handedness==='right' && s.gamepad) x=s.gamepad.axes[2]||0;
+  if (Math.abs(x)<.3) turned=false;
+  if (turned || Math.abs(x)<.7) return;
+  turned=true;
+  const angle = -Math.sign(x)*Math.PI/6;
+  camera.getWorldPosition(head);
+  rig.position.sub(head).applyAxisAngle(turnAxis,angle).add(head);
+  rig.rotateY(angle);
+  hands.forEach(h=>h.anchor=null);
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt = Math.min(clock.getDelta(), .033) || .016;
+  if (renderer.xr.isPresenting){
+    snapTurn(); move(dt);
+    safe -= dt;
+    camera.getWorldPosition(head);
+    for (const m of monsters){
+      const to = head.clone().sub(m.position); const height=to.y; to.y=0;
+      const dist = to.length();
+      m.lookAt(head.x, m.position.y, head.z);
+      if (safe<0 && dist>.1) m.position.addScaledVector(to.normalize(), Math.min(1.6*dt, dist));
+      m.children[0].scale.y = 1.3 + Math.sin(clock.elapsedTime*4)*.04;
+      if (safe<0 && dist<.8 && height<2.6) caught();
+    }
+  }
+  for (const d of drops) if (d.visible){
+    d.userData.v.y -= 9.8*dt; d.position.addScaledVector(d.userData.v, dt);
+    if (d.position.y<.02){ d.position.y=.02; d.userData.v.set(0,0,0); }
+  }
+  flash.material.opacity = Math.max(0, flash.material.opacity - dt*.7);
+  renderer.render(scene, camera);
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
